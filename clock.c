@@ -151,6 +151,7 @@ struct clock {
 	struct time_zone tz[MAX_TIME_ZONES];
 	struct ClockIdentity ext_gm_identity;
 	int ext_gm_steps_removed;
+	bool use_DAC;
 };
 
 struct clock the_clock;
@@ -1389,11 +1390,26 @@ struct clock *clock_create(enum clock_type type, struct config *config,
 	}
 	c->servo_state = SERVO_UNLOCKED;
 	c->servo_type = servo;
-	if (config_get_int(config, NULL, "dataset_comparison") == DS_CMP_G8275) {
-		c->dscmp = telecom_dscmp;
-	} else {
+
+	switch (config_get_int(config, NULL, "dataset_comparison")) {
+	case DS_CMP_IEEE1588:
 		c->dscmp = dscmp;
+		break;
+
+	case DS_CMP_G8275:
+		c->dscmp = telecom_dscmp;
+		break;
+
+	case DS_CMP_IEC62439_3:
+		c->dscmp = dscmp;
+		c->use_DAC = true;
+		break;
+
+	default:
+		pr_err("Bad dataset_comparison");
+		return NULL;
 	}
+
 	c->tsproc = tsproc_create(config_get_int(config, NULL, "tsproc_mode"),
 				  config_get_int(config, NULL, "delay_filter"),
 				  config_get_int(config, NULL, "delay_filter_length"));
@@ -1475,6 +1491,26 @@ struct clock *clock_create(enum clock_type type, struct config *config,
 		return NULL;
 	}
 
+	if (c->use_DAC) {
+		int phc_idx;
+
+		iface = STAILQ_FIRST(&config->interfaces);
+		if (interface_tsinfo_valid(iface)) {
+			phc_idx = interface_phc_index(iface);
+
+			STAILQ_FOREACH(iface, &config->interfaces, list) {
+				if (interface_tsinfo_valid(iface)) {
+					if (interface_phc_index(iface) != phc_idx) {
+						pr_err("The network devices not share the PMC\n");
+					}
+				} else {
+					pr_err("Could not verify PHC device of the network devices\n");
+				}
+			}
+		} else {
+			pr_err("Could not verify PHC device of the network devices\n");
+		}
+	}
 	/* Create the ports. */
 	STAILQ_FOREACH(iface, &config->interfaces, list) {
 		if (clock_add_port(c, phc_device, phc_index, timestamping, iface)) {
@@ -2357,6 +2393,11 @@ struct clock_description *clock_description(struct clock *c)
 enum clock_type clock_type(struct clock *c)
 {
 	return c->type;
+}
+
+bool clock_type_is_DAC(struct clock *c)
+{
+	return c->use_DAC;
 }
 
 void clock_check_ts(struct clock *c, uint64_t ts)

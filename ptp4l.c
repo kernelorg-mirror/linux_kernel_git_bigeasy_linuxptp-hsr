@@ -23,6 +23,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "bmc.h"
 #include "clock.h"
 #include "config.h"
 #include "ntpshm.h"
@@ -75,6 +76,7 @@ int main(int argc, char *argv[])
 	enum clock_type type = CLOCK_TYPE_ORDINARY;
 	int c, err = -1, index, cmd_line_print_level;
 	struct clock *clock = NULL;
+	bool use_DAC = false;
 	struct option *opts;
 	struct config *cfg;
 
@@ -211,10 +213,19 @@ int main(int argc, char *argv[])
 		goto out;
 	}
 
+	if (config_get_int(cfg, NULL, "dataset_comparison") == DS_CMP_IEC62439_3) {
+		use_DAC = true;
+	}
+
 	type = config_get_int(cfg, NULL, "clock_type");
 	switch (type) {
 	case CLOCK_TYPE_ORDINARY:
-		if (cfg->n_interfaces > 1) {
+		if (use_DAC) {
+			if (cfg->n_interfaces != 2) {
+				fprintf(stderr, "IEC62439-3 dataset comparison requires two interfaces\n");
+				goto out;
+			}
+		} else if (cfg->n_interfaces > 1) {
 			type = CLOCK_TYPE_BOUNDARY;
 		}
 		break;
