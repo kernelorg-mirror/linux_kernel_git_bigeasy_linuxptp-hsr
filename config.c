@@ -251,6 +251,13 @@ static struct config_enum bmca_enu[] = {
 	{ NULL, 0 },
 };
 
+static struct config_enum red_enu[] = {
+	{ "none",	RED_NONE },
+	{ "HSR",	RED_HSR },
+	{ "PRP",	RED_PRP },
+	{ NULL, 0 },
+};
+
 struct config_item config_tab[] = {
 	PORT_ITEM_UIN("active_key_id", 0, 0, UINT32_MAX),
 	PORT_ITEM_INT("allow_unauth", 0, 0, 2),
@@ -350,6 +357,8 @@ struct config_item config_tab[] = {
 	PORT_ITEM_STR("ptp_dst_ipv6", "FF0E:0:0:0:0:0:0:181"),
 	PORT_ITEM_STR("ptp_dst_mac", "01:1B:19:00:00:00"),
 	GLOB_ITEM_INT("ptp_minor_version", 1, 0, 1),
+	PORT_ITEM_STR("redundant_device", ""),
+	PORT_ITEM_ENU("redundant_network", RED_NONE, red_enu),
 	GLOB_ITEM_STR("refclock_sock_address", "/var/run/refclock.ptp.sock"),
 	GLOB_ITEM_STR("revisionData", ";;"),
 	GLOB_ITEM_STR("sa_file", NULL),

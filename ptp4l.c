@@ -23,6 +23,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "bmc.h"
 #include "clock.h"
 #include "config.h"
 #include "ntpshm.h"
@@ -214,7 +215,12 @@ int main(int argc, char *argv[])
 	type = config_get_int(cfg, NULL, "clock_type");
 	switch (type) {
 	case CLOCK_TYPE_ORDINARY:
-		if (cfg->n_interfaces > 1) {
+		if (config_get_int(cfg, NULL, "redundant_network") != RED_NONE) {
+			if (cfg->n_interfaces < 2) {
+				fprintf(stderr, "Redundant networks need at least two interfaces\n");
+				goto out;
+			}
+		} else if (cfg->n_interfaces > 1) {
 			type = CLOCK_TYPE_BOUNDARY;
 		}
 		break;
