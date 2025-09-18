@@ -151,6 +151,7 @@ struct clock {
 	struct time_zone tz[MAX_TIME_ZONES];
 	struct ClockIdentity ext_gm_identity;
 	int ext_gm_steps_removed;
+	bool use_DAC;
 };
 
 struct clock the_clock;
@@ -1394,6 +1395,9 @@ struct clock *clock_create(enum clock_type type, struct config *config,
 	} else {
 		c->dscmp = dscmp;
 	}
+	if (config_get_int(config, NULL, "redundant_network") == RED_HSR)
+		c->use_DAC = true;
+
 	c->tsproc = tsproc_create(config_get_int(config, NULL, "tsproc_mode"),
 				  config_get_int(config, NULL, "delay_filter"),
 				  config_get_int(config, NULL, "delay_filter_length"));
@@ -1475,6 +1479,26 @@ struct clock *clock_create(enum clock_type type, struct config *config,
 		return NULL;
 	}
 
+	if (config_get_int(config, NULL, "redundant_network") != RED_NONE) {
+		int phc_idx;
+
+		iface = STAILQ_FIRST(&config->interfaces);
+		if (interface_tsinfo_valid(iface)) {
+			phc_idx = interface_phc_index(iface);
+
+			STAILQ_FOREACH(iface, &config->interfaces, list) {
+				if (interface_tsinfo_valid(iface)) {
+					if (interface_phc_index(iface) != phc_idx) {
+						pr_err("The network devices do not share the PMC");
+					}
+				} else {
+					pr_err("Could not verify PHC device of the network devices");
+				}
+			}
+		} else {
+			pr_err("Could not verify PHC device of the network devices");
+		}
+	}
 	/* Create the ports. */
 	STAILQ_FOREACH(iface, &config->interfaces, list) {
 		if (clock_add_port(c, phc_device, phc_index, timestamping, iface)) {
@@ -2357,6 +2381,11 @@ struct clock_description *clock_description(struct clock *c)
 enum clock_type clock_type(struct clock *c)
 {
 	return c->type;
+}
+
+bool clock_type_is_DAC(struct clock *c)
+{
+	return c->use_DAC;
 }
 
 void clock_check_ts(struct clock *c, uint64_t ts)
