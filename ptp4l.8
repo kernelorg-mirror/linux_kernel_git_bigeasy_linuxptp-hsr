@@ -927,6 +927,18 @@ This option sets the minorVersionPTP in the common PTP message header.
 The default is 1.
 
 .TP
+.B redundant_device
+If the device belongs to a redundant HSR or PRP network, specifiy the
+parent device.
+Default is empty.
+
+.TP
+.B redundant_network
+If PTP is used is a redundant network specify the type which can be either
+"HSR" or "PRP".
+The default is "none".
+
+.TP
 .B refclock_sock_address
 The address of the UNIX domain socket to be used by the refclock_sock servo.
 The default is /var/run/refclock.ptp.sock.
