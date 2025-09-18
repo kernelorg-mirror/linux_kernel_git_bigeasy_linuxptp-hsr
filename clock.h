@@ -43,6 +43,12 @@ enum clock_type {
 	CLOCK_TYPE_MANAGEMENT = 0x0800,
 };
 
+enum redundancy_type {
+	RED_NONE,
+	RED_HSR,
+	RED_PRP,
+};
+
 /**
  * Appends the active time zone TLVs to a given message.
  * @param c          The clock instance.
@@ -381,6 +387,13 @@ struct clock_description *clock_description(struct clock *c);
  * @return   One of the @ref clock_type enumeration values.
  */
 enum clock_type clock_type(struct clock *c);
+
+/**
+ * Check if the clock is doubly attached clock.
+ * @param c  The clock instance.
+ * @return   True if the clock is DAC, false otherwise.
+ */
+bool clock_type_is_DAC(struct clock *c);
 
 /**
  * Perform a sanity check on a time stamp made by a clock.
