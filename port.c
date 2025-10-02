@@ -1023,6 +1023,8 @@ static int port_management_fill_response(struct port *target,
 		pds->portIdentity            = target->portIdentity;
 		if (target->state == PS_GRAND_MASTER) {
 			pds->portState = PS_MASTER;
+		} else if (target->state == PS_PASSIVE_SLAVE) {
+			pds->portState = PS_SLAVE;
 		} else {
 			pds->portState = target->state;
 		}
@@ -1089,6 +1091,8 @@ static int port_management_fill_response(struct port *target,
 		ppn->portIdentity = target->portIdentity;
 		if (target->state == PS_GRAND_MASTER)
 			ppn->port_state = PS_MASTER;
+		else if (target->state == PS_PASSIVE_SLAVE)
+			ppn->port_state = PS_SLAVE;
 		else
 			ppn->port_state = target->state;
 		ppn->timestamping = target->timestamping;
@@ -1922,6 +1926,7 @@ int port_is_enabled(struct port *p)
 	case PS_PASSIVE:
 	case PS_UNCALIBRATED:
 	case PS_SLAVE:
+	case PS_PASSIVE_SLAVE:
 		break;
 	}
 	return 1;
@@ -2242,6 +2247,7 @@ int process_announce(struct port *p, struct ptp_message *m)
 	case PS_PASSIVE:
 	case PS_UNCALIBRATED:
 	case PS_SLAVE:
+	case PS_PASSIVE_SLAVE:
 		result = update_current_master(p, m);
 		break;
 	}
@@ -2289,7 +2295,7 @@ static int process_cmlds(struct port *p)
 		p->nrate.ratio = 1.0 + (double) cmlds->scaledNeighborRateRatio / POW2_41;
 		p->asCapable = cmlds->as_capable;
 		p->cmlds.timer_count = 0;
-		if (p->state == PS_UNCALIBRATED || p->state == PS_SLAVE) {
+		if (p->state == PS_UNCALIBRATED || p->state == PS_SLAVE || p->state == PS_PASSIVE_SLAVE) {
 			const tmv_t tx = tmv_zero();
 			clock_peer_delay(p->clock, p->peer_delay, tx, tx, p->nrate.ratio);
 		}
@@ -2437,6 +2443,7 @@ void process_follow_up(struct port *p, struct ptp_message *m)
 	case PS_MASTER:
 	case PS_GRAND_MASTER:
 	case PS_PASSIVE:
+	case PS_PASSIVE_SLAVE:
 		return;
 	case PS_UNCALIBRATED:
 	case PS_SLAVE:
@@ -2668,7 +2675,7 @@ calc:
 
 	p->peerMeanPathDelay = tmv_to_TimeInterval(p->peer_delay);
 
-	if (p->state == PS_UNCALIBRATED || p->state == PS_SLAVE) {
+	if (p->state == PS_UNCALIBRATED || p->state == PS_SLAVE || p->state == PS_PASSIVE_SLAVE) {
 		clock_peer_delay(p->clock, p->peer_delay, t1, t2,
 				 p->nrate.ratio);
 	}
@@ -2752,6 +2759,7 @@ void process_sync(struct port *p, struct ptp_message *m)
 	case PS_MASTER:
 	case PS_GRAND_MASTER:
 	case PS_PASSIVE:
+	case PS_PASSIVE_SLAVE:
 		return;
 	case PS_UNCALIBRATED:
 	case PS_SLAVE:
@@ -2895,6 +2903,7 @@ static void port_e2e_transition(struct port *p, enum port_state next)
 		sad_set_last_seqid(clock_config(p->clock), p->spp, -1);
 		/* fall through */
 	case PS_SLAVE:
+	case PS_PASSIVE_SLAVE:
 		port_set_announce_tmo(p);
 		port_set_delay_tmo(p);
 		break;
@@ -2943,6 +2952,7 @@ static void port_p2p_transition(struct port *p, enum port_state next)
 		sad_set_last_seqid(clock_config(p->clock), p->spp, -1);
 		/* fall through */
 	case PS_SLAVE:
+	case PS_PASSIVE_SLAVE:
 		port_set_announce_tmo(p);
 		break;
 	};
