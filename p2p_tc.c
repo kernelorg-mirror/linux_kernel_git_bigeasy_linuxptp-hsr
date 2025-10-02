@@ -40,6 +40,8 @@ static int p2p_delay_request(struct port *p)
 	case PS_SLAVE:
 	case PS_GRAND_MASTER:
 		break;
+	case PS_PASSIVE_SLAVE:
+		break;
 	}
 	return port_delay_request(p);
 }
@@ -91,6 +93,8 @@ void p2p_dispatch(struct port *p, enum fsm_event event, int mdiff)
 		/* fall through */
 	case PS_SLAVE:
 		port_set_announce_tmo(p);
+		break;
+	case PS_PASSIVE_SLAVE:
 		break;
 	};
 }
