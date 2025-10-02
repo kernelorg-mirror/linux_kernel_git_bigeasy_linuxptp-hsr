@@ -2361,6 +2361,9 @@ static void handle_state_decision_event(struct clock *c)
 			clock_update_slave(c);
 			event = EV_RS_SLAVE;
 			break;
+		case PS_PASSIVE_SLAVE:
+			event = EV_RS_PSLAVE;
+			break;
 		default:
 			event = EV_FAULT_DETECTED;
 			break;
