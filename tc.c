@@ -105,7 +105,7 @@ static int tc_blocked(struct port *q, struct port *p, struct ptp_message *m)
 	case PS_SLAVE:
 	case PS_PASSIVE_SLAVE:
 		/* Delay_Req swims against the stream. */
-		if (msg_type(m) != DELAY_REQ) {
+		if (!clock_type_is_DAC(p->clock) && msg_type(m) != DELAY_REQ) {
 			return 1;
 		}
 		break;
