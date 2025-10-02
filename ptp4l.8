@@ -604,6 +604,9 @@ bridge, clientOnly (which is a global option) can be set to make all ports
 assume the client role. masterOnly (which is a per-port config option) can then
 be used to set individual ports to take on the server role.
 The default value is 'ptp' which runs the BMCA related state machines.
+On a redundant network (HSR/ PRP) the value 'redundant_master' can be used to
+used to specify a BMCA algorithm which accounts for the redundant ports in such
+a scenario.
 
 .TP
 .B check_fup_sync
