@@ -75,7 +75,6 @@ static int tc_blocked(struct port *q, struct port *p, struct ptp_message *m)
 	case PS_INITIALIZING:
 	case PS_FAULTY:
 	case PS_DISABLED:
-	case PS_LISTENING:
 	case PS_PRE_MASTER:
 	case PS_PASSIVE:
 		return 1;
@@ -86,6 +85,7 @@ static int tc_blocked(struct port *q, struct port *p, struct ptp_message *m)
 			return 1;
 		}
 		break;
+	case PS_LISTENING:
 	case PS_UNCALIBRATED:
 	case PS_SLAVE:
 	case PS_PASSIVE_SLAVE:
@@ -97,10 +97,10 @@ static int tc_blocked(struct port *q, struct port *p, struct ptp_message *m)
 	case PS_INITIALIZING:
 	case PS_FAULTY:
 	case PS_DISABLED:
-	case PS_LISTENING:
 	case PS_PRE_MASTER:
 	case PS_PASSIVE:
 		return 1;
+	case PS_LISTENING:
 	case PS_UNCALIBRATED:
 	case PS_SLAVE:
 	case PS_PASSIVE_SLAVE:
