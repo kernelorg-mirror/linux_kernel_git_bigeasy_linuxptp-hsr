@@ -60,6 +60,7 @@ enum fsm_event {
 enum bmca_select {
 	BMCA_PTP,
 	BMCA_NOOP,
+	BMCA_RED_MASTER,
 };
 
 /**
@@ -80,5 +81,23 @@ enum port_state ptp_fsm(enum port_state state, enum fsm_event event, int mdiff);
  */
 enum port_state ptp_slave_fsm(enum port_state state, enum fsm_event event,
 			      int mdiff);
+
+/**
+ * Run the state machine for a TC+OC setup on a redundant port setup.
+ * @param state  The current state of the port.
+ * @param event  The event to be processed.
+ * @param mdiff  Whether a new master has been selected.
+ * @return       The new state for the port.
+ */
+enum port_state ptp_red_m_fsm(enum port_state state, enum fsm_event event, int mdiff);
+
+/**
+ * Run the state machine for a TC+OC setup on a redundant port setup for a salve only clock.
+ * @param state  The current state of the port.
+ * @param event  The event to be processed.
+ * @param mdiff  Whether a new master has been selected.
+ * @return       The new state for the port.
+ */
+enum port_state ptp_red_slave_fsm(enum port_state state, enum fsm_event event, int mdiff);
 
 #endif
