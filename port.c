@@ -3592,8 +3592,13 @@ struct port *port_open(const char *phc_device,
 	switch (type) {
 	case CLOCK_TYPE_ORDINARY:
 	case CLOCK_TYPE_BOUNDARY:
-		p->dispatch = bc_dispatch;
-		p->event = bc_event;
+		if (clock_type_is_DAC(clock)) {
+			p->dispatch = p2p_hc_dispatch;
+			p->event = p2p_hc_event;
+		} else {
+			p->dispatch = bc_dispatch;
+			p->event = bc_event;
+		}
 		break;
 	case CLOCK_TYPE_P2P:
 		p->dispatch = p2p_dispatch;
