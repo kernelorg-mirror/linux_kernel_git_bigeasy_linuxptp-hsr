@@ -1459,6 +1459,9 @@ static void port_synchronize(struct port *p,
 			     clock_parent_identity(p->clock), seqid,
 			     t1, tmv_add(c1, c2), t2);
 		break;
+	case PS_PASSIVE_SLAVE:
+		pr_err("Port in passive slave attempts to synchronize");
+		return;
 	default:
 		break;
 	}
