@@ -249,6 +249,7 @@ static struct config_enum as_capable_enu[] = {
 static struct config_enum bmca_enu[] = {
 	{ "ptp",  BMCA_PTP  },
 	{ "noop", BMCA_NOOP },
+	{ "redundant_master", BMCA_RED_MASTER },
 	{ NULL, 0 },
 };
 

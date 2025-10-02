@@ -3628,6 +3628,8 @@ struct port *port_open(const char *phc_device,
 			pr_err("Please enable at least one of serverOnly or clientOnly when BMCA == noop.\n");
 			goto err_transport;
 		}
+	} else if (p->bmca == BMCA_RED_MASTER) {
+		p->state_machine = clock_slave_only(clock) ? ptp_red_slave_fsm : ptp_red_m_fsm;
 	} else {
 		p->state_machine = clock_slave_only(clock) ? ptp_slave_fsm : ptp_fsm;
 	}
