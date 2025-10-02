@@ -366,4 +366,19 @@ void tc_cleanup(void);
  */
 void port_update_unicast_state(struct port *p);
 
+/**
+ * Pair two ports which are redundant (as per HSR)
+ *
+ * @param p1  A port instance.
+ * @param p2  A port instance.
+ */
+void port_pair_redundant_ports(struct port *p1, struct port *p2);
+
+/**
+ * Return the paired (rundant port) of this port instance (as per HSR)
+ *
+ * @param port  A port instance.
+ */
+struct port *port_paired_port(struct port *port);
+
 #endif

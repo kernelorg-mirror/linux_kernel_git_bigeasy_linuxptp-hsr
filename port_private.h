@@ -174,6 +174,7 @@ struct port {
 		int port;
 	} cmlds;
 	struct ProfileIdentity profileIdentity;
+	struct port *paired_port;
 };
 
 #define portnum(p) (p->portIdentity.portNumber)

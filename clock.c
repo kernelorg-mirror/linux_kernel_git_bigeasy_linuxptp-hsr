@@ -1051,6 +1051,7 @@ static int clock_add_port(struct clock *c, const char *phc_device,
 		return -1;
 	}
 	LIST_FOREACH(piter, &c->ports, list) {
+		port_pair_redundant_ports(p, piter);
 		lastp = piter;
 	}
 	if (lastp) {
