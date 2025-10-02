@@ -3821,6 +3821,56 @@ err_port:
 	return NULL;
 }
 
+void port_pair_redundant_ports(struct port *p1, struct port *p2)
+{
+	const char *p1_name = interface_name(p1->iface);
+	const char *p2_name = interface_name(p2->iface);
+	const char *p1_hsr, *p2_hsr;
+	struct config *cfg;
+	char hsr_slave_A[IF_NAMESIZE];
+	char hsr_slave_B[IF_NAMESIZE];
+	int ret;
+
+	cfg = clock_config(p1->clock);
+
+	/* Do the two ports belong to the same hsr device? */
+	p1_hsr = config_get_string(cfg, p1_name, "redundant_device");
+	if (!strlen(p1_hsr)) {
+		return;
+	}
+
+	p2_hsr = config_get_string(cfg, p2_name, "redundant_device");
+	if (strcmp(p1_hsr, p2_hsr)) {
+		return;
+	}
+
+	ret = rtnl_get_hsr_devices(p1_hsr, hsr_slave_A, hsr_slave_B);
+	if (ret) {
+		pr_err("Failed to query HSR attributes on %s", p1_hsr);
+		return;
+	}
+
+	if (!strcmp(hsr_slave_A, p1_name) && !strcmp(hsr_slave_B, p2_name)) {
+		p1->paired_port = p2;
+		p2->paired_port = p1;
+	} else if (!strcmp(hsr_slave_A, p2_name) && !strcmp(hsr_slave_B, p1_name)) {
+		p1->paired_port = p2;
+		p2->paired_port = p1;
+	} else {
+		pr_err("On redundant device %s ports %s/%s don't match %s/%s",
+		       p1_hsr, hsr_slave_A, hsr_slave_B, p1_name, p2_name);
+		return;
+	}
+
+	pr_notice("Pairing redundant ports %s and %s on %s.",
+		  p1_name, p2_name, p1_hsr);
+}
+
+struct port *port_paired_port(struct port *port)
+{
+	return port->paired_port;
+}
+
 enum port_state port_state(struct port *port)
 {
 	return port->state;
