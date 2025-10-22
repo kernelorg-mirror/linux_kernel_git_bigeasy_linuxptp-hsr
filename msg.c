@@ -32,7 +32,8 @@ int assume_two_step = 0;
 uint8_t ptp_hdr_ver = PTP_VERSION;
 
 /*
- * Head room fits a VLAN Ethernet header, and 'msg' is 64 bit aligned.
+ * Head room fits a VLAN Ethernet header or a HSR-Ethernet header, and 'msg' is
+ * 64 bit aligned.
  */
 #define MSG_HEADROOM 24
 

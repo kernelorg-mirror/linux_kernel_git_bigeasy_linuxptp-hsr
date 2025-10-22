@@ -29,6 +29,7 @@
 #include "ddt.h"
 #include "tlv.h"
 #include "tmv.h"
+#include "ether.h"
 
 /* Version definition for IEEE 1588-2019 */
 #define PTP_MAJOR_VERSION	2
@@ -238,6 +239,11 @@ struct ptp_message {
 	 * pointers to the appended TLVs.
 	 */
 	TAILQ_HEAD(tlv_list, tlv_extra) tlv_list;
+	/**
+	 * Containing the HSR header
+	 */
+	struct hsr_hdr hsr_header;
+	int hsr_header_valid;
 };
 
 /**
