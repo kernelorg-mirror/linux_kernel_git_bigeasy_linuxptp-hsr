@@ -137,6 +137,19 @@ enum {
 #define PTP_PEROUT_REQUEST2 PTP_PEROUT_REQUEST
 #endif
 
+#ifndef PACKET_HSR_BIND_PORT
+#define PACKET_HSR_BIND_PORT	25
+
+/* For HSR, bind port */
+#define PACKET_HSR_BIND_PORT_AB		0
+#define PACKET_HSR_BIND_PORT_A		1
+#define PACKET_HSR_BIND_PORT_B		2
+/* HSR, CMSG */
+#define PACKET_HSR_INFO			1
+#define PACKET_HSR_INFO_HAS_HDR		1
+
+#endif
+
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6,5,0)
 
 /* from upcoming Linux kernel version 6.5 */
