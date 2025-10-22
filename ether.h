@@ -48,4 +48,13 @@ struct vlan_hdr {
 	uint16_t type;
 } __attribute__((packed));
 
+struct hsr_hdr {
+	eth_addr dst;
+	eth_addr src;
+	uint16_t type;
+	uint16_t pathid_and_LSDU_size;
+	uint16_t sequence_nr;
+	uint16_t encap_type;
+} __attribute__((packed));
+
 #endif
