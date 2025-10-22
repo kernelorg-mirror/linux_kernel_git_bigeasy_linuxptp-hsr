@@ -69,6 +69,15 @@ int rtnl_link_status(int fd, const char *device, rtnl_callback cb, void *ctx);
 int rtnl_iface_has_vclock(const char *device, int phc_index);
 
 /**
+ * Return both slave portts of a HSR device.
+ * param device	The name of the HSR deviec
+ * @param slaveA	The name of the SlaveA device
+ * @param slaveB	The name of the SlaveB device
+ * @return		Zero on success, non-zero otherwise.
+ */
+int rtnl_get_hsr_devices(const char *hsr_device, char slaveA[IF_NAMESIZE], char slaveB[IF_NAMESIZE]);
+
+/**
  * Open a RT netlink socket for monitoring link state.
  * @return    A valid socket, or -1 on error.
  */
