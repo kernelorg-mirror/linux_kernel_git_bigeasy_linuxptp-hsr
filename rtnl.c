@@ -207,6 +207,7 @@ static int rtnl_linkinfo_parse(int master_index, struct rtattr *rta)
 {
 	struct rtattr *linkinfo[IFLA_INFO_MAX+1];
 	struct rtattr *bond[IFLA_BOND_MAX+1];
+	struct rtattr *hsr[IFLA_HSR_MAX+1];
 	int index = -1;
 	char *kind;
 
@@ -227,6 +228,28 @@ static int rtnl_linkinfo_parse(int master_index, struct rtattr *rta)
 			}
 		} else if (kind && !strncmp(kind, "team", 4)) {
 			index = get_team_active_iface(master_index);
+
+		} else if (kind && !strncmp(kind, "hsr", 3) &&
+			   linkinfo[IFLA_INFO_DATA]) {
+			unsigned int slave1, slave2;
+
+			if (rtnl_nested_rtattr_parse(hsr, IFLA_HSR_MAX,
+						     linkinfo[IFLA_INFO_DATA]) < 0)
+				return -1;
+
+			if (!hsr[IFLA_HSR_SLAVE1] || !hsr[IFLA_HSR_SLAVE2])
+				return -1;
+
+			slave1 = rta_getattr_u32(hsr[IFLA_HSR_SLAVE1]);
+			slave2 = rta_getattr_u32(hsr[IFLA_HSR_SLAVE2]);
+
+			if (slave1 > 0xffff || slave2 > 0xffff)
+				return -1;
+			index = slave1 | slave2 << 16;
+			/*
+			 * There is also IFLA_HSR_PROTOCOL which is set to
+			 * HSR_PROTOCOL_HSR or HSR_PROTOCOL_PRP
+			 */
 		}
 	}
 	return index;
@@ -551,4 +574,36 @@ int rtnl_iface_has_vclock(const char *device, int phc_index)
 no_info:
 	nl_close(fd);
 	return ret;
+}
+
+int rtnl_get_hsr_devices(const char *hsr_device, char slaveA[IF_NAMESIZE], char slaveB[IF_NAMESIZE])
+{
+	int err, fd;
+	unsigned int hsr_slaves = 0;
+
+	fd = rtnl_open();
+	if (fd < 0)
+		return fd;
+
+	err = rtnl_link_query(fd, hsr_device);
+	if (err) {
+		goto no_info;
+	}
+	err = -1;
+
+	rtnl_link_status(fd, hsr_device, rtnl_get_ts_device_callback, &hsr_slaves);
+	if (hsr_slaves == 0)
+		goto no_info;
+
+	if (!if_indextoname(hsr_slaves & 0xffff, slaveA))
+		goto no_info;
+
+	if (!if_indextoname(hsr_slaves >> 16, slaveB))
+		goto no_info;
+
+	err = 0;
+
+no_info:
+	rtnl_close(fd);
+	return err;
 }
