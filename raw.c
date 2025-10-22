@@ -39,6 +39,7 @@
 #include "address.h"
 #include "config.h"
 #include "contain.h"
+#include "clock.h"
 #include "ether.h"
 #include "missing.h"
 #include "print.h"
@@ -46,6 +47,7 @@
 #include "sk.h"
 #include "transport_private.h"
 #include "util.h"
+#include "rtnl.h"
 
 struct raw {
 	struct transport t;
@@ -53,9 +55,114 @@ struct raw {
 	struct address ptp_addr;
 	struct address p2p_addr;
 	int vlan;
+	unsigned int hsr_port;
 };
 
+/* HSR Magic */
+#define HSR_INLINE_HDR 0xaf485352
+struct hsr_inline_header {
+	uint8_t tx_port;
+	uint8_t hsr_hdr;
+	uint8_t __pad0[4];
+	uint32_t magic;
+	uint8_t __pad1[2];
+	uint16_t eth_type;
+} __attribute__((packed));
+
+struct hsr_meta_header {
+	struct hsr_inline_header hsr_opt;
+	union {
+		struct hsr_hdr hsr_hdr;
+		struct eth_hdr eth_hdr;
+	};
+} __attribute__((packed));
+
 #define PRP_TRAILER_LEN 6
+
+#define PORT_1		(1)
+#define PORT_2		(2)
+
+/*
+ * (000) ret      #0
+ */
+static struct sock_filter raw_filter_drop_all[] = {
+	{ 0x6, 0, 0, 0x00000000 },
+};
+/*
+ * tcpdump -d
+ *  'ether[12:2] == 0x892f && ether[18:2] == 0x88F7 and
+ *  (ether[18 +2:1] & 0x8 == 0x8) &&
+ *   not ether src 11:22:33:44:55:66'
+ *
+ * (000) ldh      [12]
+ * (001) jeq      #0x892f          jt 2	jf 12
+ * (002) ldh      [18]
+ * (003) jeq      #0x88f7          jt 4	jf 12
+ * (004) ldb      [20]
+ * (005) and      #0x8
+ * (006) jeq      #0x8             jt 7	jf 12
+ * (007) ld       [8]
+ * (008) jeq      #0x33445566      jt 9	jf 11
+ * (009) ldh      [6]
+ * (010) jeq      #0x1122          jt 12	jf 11
+ * (011) ret      #262144
+ * (012) ret      #0
+ */
+static struct sock_filter raw_filter_hsr_norm_general[] = {
+	{ 0x28, 0, 0, 0x0000000c },
+	{ 0x15, 0, 10, 0x0000892f },
+	{ 0x28, 0, 0, 0x00000012 },
+	{ 0x15, 0, 8, 0x000088f7 },
+	{ 0x30, 0, 0, 0x00000014 },
+	{ 0x54, 0, 0, 0x00000008 },
+	{ 0x15, 0, 5, 0x00000008 },
+	{ 0x20, 0, 0, 0x00000008 },
+	{ 0x15, 0, 2, 0x33445566 },
+	{ 0x28, 0, 0, 0x00000006 },
+	{ 0x15, 1, 0, 0x00001122 },
+	{ 0x6, 0, 0, 0x00040000 },
+	{ 0x6, 0, 0, 0x00000000 },
+};
+#define FILTER_HSR_GENERAL_SRC0 10
+#define FILTER_HSR_GENERAL_SRC2 8
+
+/*
+ * tcpdump -d
+ *  'ether[12:2] == 0x892f && ether[18:2] == 0x88F7 and
+ *   (ether[18 +2:1] & 0x8 != 0x8) &&
+ *   not ether src 11:22:33:44:55:66'
+ *
+ * (000) ldh      [12]
+ * (001) jeq      #0x892f          jt 2	jf 12
+ * (002) ldh      [18]
+ * (003) jeq      #0x88f7          jt 4	jf 12
+ * (004) ldb      [20]
+ * (005) and      #0x8
+ * (006) jeq      #0x8             jt 12	jf 7
+ * (007) ld       [8]
+ * (008) jeq      #0x33445566      jt 9	jf 11
+ * (009) ldh      [6]
+ * (010) jeq      #0x1122          jt 12	jf 11
+ * (011) ret      #262144
+ * (012) ret      #0
+ */
+static struct sock_filter raw_filter_hsr_norm_event[] = {
+	{ 0x28, 0, 0, 0x0000000c },
+	{ 0x15, 0, 10, 0x0000892f },
+	{ 0x28, 0, 0, 0x00000012 },
+	{ 0x15, 0, 8, 0x000088f7 },
+	{ 0x30, 0, 0, 0x00000014 },
+	{ 0x54, 0, 0, 0x00000008 },
+	{ 0x15, 5, 0, 0x00000008 },
+	{ 0x20, 0, 0, 0x00000008 },
+	{ 0x15, 0, 2, 0x33445566 },
+	{ 0x28, 0, 0, 0x00000006 },
+	{ 0x15, 1, 0, 0x00001122 },
+	{ 0x6, 0, 0, 0x00040000 },
+	{ 0x6, 0, 0, 0x00000000 },
+};
+#define FILTER_HSR_EVENT_SRC0 10
+#define FILTER_HSR_EVENT_SRC2 8
 
 /*
  * tcpdump -d \
@@ -153,32 +260,62 @@ static struct sock_filter raw_filter_vlan_norm_event[] = {
 
 static int raw_configure(int fd, int event, int index,
 			 unsigned char *local_addr, unsigned char *addr1,
-			 unsigned char *addr2, int enable)
+			 unsigned char *addr2, int enable, int hsr_filter)
 {
 	int err1, err2, option;
 	struct packet_mreq mreq;
 	struct sock_fprog prg;
 
-	if (event) {
-		prg.len = ARRAY_SIZE(raw_filter_vlan_norm_event);
-		prg.filter = raw_filter_vlan_norm_event;
+	if (hsr_filter == 0) {
+		if (event) {
+			prg.len = ARRAY_SIZE(raw_filter_vlan_norm_event);
+			prg.filter = raw_filter_vlan_norm_event;
 
-		memcpy(&prg.filter[FILTER_EVENT_POS_SRC0].k, local_addr, 2);
-		memcpy(&prg.filter[FILTER_EVENT_POS_SRC2].k, local_addr + 2, 4);
-		prg.filter[FILTER_EVENT_POS_SRC0].k =
-			ntohs(prg.filter[FILTER_EVENT_POS_SRC0].k);
-		prg.filter[FILTER_EVENT_POS_SRC2].k =
-			ntohl(prg.filter[FILTER_EVENT_POS_SRC2].k);
+			memcpy(&prg.filter[FILTER_EVENT_POS_SRC0].k, local_addr, 2);
+			memcpy(&prg.filter[FILTER_EVENT_POS_SRC2].k, local_addr + 2, 4);
+			prg.filter[FILTER_EVENT_POS_SRC0].k =
+				ntohs(prg.filter[FILTER_EVENT_POS_SRC0].k);
+			prg.filter[FILTER_EVENT_POS_SRC2].k =
+				ntohl(prg.filter[FILTER_EVENT_POS_SRC2].k);
+		} else {
+			prg.len = ARRAY_SIZE(raw_filter_vlan_norm_general);
+			prg.filter = raw_filter_vlan_norm_general;
+
+			memcpy(&prg.filter[FILTER_GENERAL_POS_SRC0].k, local_addr, 2);
+			memcpy(&prg.filter[FILTER_GENERAL_POS_SRC2].k, local_addr + 2, 4);
+			prg.filter[FILTER_GENERAL_POS_SRC0].k =
+				ntohs(prg.filter[FILTER_GENERAL_POS_SRC0].k);
+			prg.filter[FILTER_GENERAL_POS_SRC2].k =
+				ntohl(prg.filter[FILTER_GENERAL_POS_SRC2].k);
+
+		}
+	} else if (hsr_filter > 0) {
+		if (event) {
+			prg.len = ARRAY_SIZE(raw_filter_hsr_norm_event);
+			prg.filter = raw_filter_hsr_norm_event;
+
+			memcpy(&prg.filter[FILTER_HSR_EVENT_SRC0].k, local_addr, 2);
+			memcpy(&prg.filter[FILTER_HSR_EVENT_SRC2].k, local_addr + 2, 4);
+
+			prg.filter[FILTER_HSR_EVENT_SRC0].k =
+				ntohs(prg.filter[FILTER_HSR_EVENT_SRC0].k);
+			prg.filter[FILTER_HSR_EVENT_SRC2].k =
+				ntohl(prg.filter[FILTER_HSR_EVENT_SRC2].k);
+		} else {
+			prg.len = ARRAY_SIZE(raw_filter_hsr_norm_general);
+			prg.filter = raw_filter_hsr_norm_general;
+
+			memcpy(&prg.filter[FILTER_HSR_GENERAL_SRC0].k, local_addr, 2);
+			memcpy(&prg.filter[FILTER_HSR_GENERAL_SRC2].k, local_addr + 2, 4);
+
+			prg.filter[FILTER_HSR_GENERAL_SRC0].k =
+				ntohs(prg.filter[FILTER_HSR_GENERAL_SRC0].k);
+			prg.filter[FILTER_HSR_GENERAL_SRC2].k =
+				ntohl(prg.filter[FILTER_HSR_GENERAL_SRC2].k);
+		}
 	} else {
-		prg.len = ARRAY_SIZE(raw_filter_vlan_norm_general);
-		prg.filter = raw_filter_vlan_norm_general;
-
-		memcpy(&prg.filter[FILTER_GENERAL_POS_SRC0].k, local_addr, 2);
-		memcpy(&prg.filter[FILTER_GENERAL_POS_SRC2].k, local_addr + 2, 4);
-		prg.filter[FILTER_GENERAL_POS_SRC0].k =
-			ntohs(prg.filter[FILTER_GENERAL_POS_SRC0].k);
-		prg.filter[FILTER_GENERAL_POS_SRC2].k =
-			ntohl(prg.filter[FILTER_GENERAL_POS_SRC2].k);
+		prg.len = ARRAY_SIZE(raw_filter_drop_all);
+		prg.filter = raw_filter_drop_all;
 	}
 
 	if (setsockopt(fd, SOL_SOCKET, SO_ATTACH_FILTER, &prg, sizeof(prg))) {
@@ -229,14 +366,20 @@ static int raw_configure(int fd, int event, int index,
 
 static int raw_close(struct transport *t, struct fdarray *fda)
 {
-	close(fda->fd[0]);
-	close(fda->fd[1]);
+	struct raw *raw = container_of(t, struct raw, t);
+
+	close(fda->fd[FD_EVENT]);
+	close(fda->fd[FD_GENERAL]);
+	if (raw->hsr_port) {
+		close(fda->fd[FD_EVENT_HSR]);
+		close(fda->fd[FD_GENERAL_HSR]);
+	}
 	return 0;
 }
 
 static int open_socket(const char *name, int event, unsigned char *local_addr,
 		       unsigned char *ptp_dst_mac, unsigned char *p2p_dst_mac,
-		       int socket_priority)
+		       int socket_priority, int hsr_filter)
 {
 	struct sockaddr_ll addr;
 	int fd, index;
@@ -257,7 +400,7 @@ static int open_socket(const char *name, int event, unsigned char *local_addr,
 		goto no_option;
 	}
 	if (raw_configure(fd, event, index, local_addr, ptp_dst_mac,
-			  p2p_dst_mac, 1))
+			  p2p_dst_mac, 1, hsr_filter))
 		goto no_option;
 
 	memset(&addr, 0, sizeof(addr));
@@ -345,6 +488,57 @@ static bool has_prp_trailer(unsigned char *ptr, int cnt)
 	return false;
 }
 
+static int raw_handle_red_device(struct transport *t, struct interface *iface,
+				 const char **ret_device)
+{
+	struct raw *raw = container_of(t, struct raw, t);
+	const char *name, *main_device;
+	enum redundancy_type red_type;
+	char port_A[IF_NAMESIZE];
+	char port_B[IF_NAMESIZE];
+	const char *type_str;
+	char port_ch;
+	int hsr_port;
+	int ret;
+
+	*ret_device = NULL;
+	red_type = config_get_int(t->cfg, NULL, "redundant_network");
+	if (red_type == RED_NONE)
+		return 0;
+
+	type_str = red_type == RED_HSR ? "HSR" : "PRP";
+
+	name = interface_label(iface);
+	main_device = config_get_string(t->cfg, name, "redundant_device");
+	if (!strlen(main_device))
+		return 0;
+
+	ret = rtnl_get_hsr_devices(main_device, port_A, port_B);
+	if (ret < 0) {
+		pr_err("Failed to query hsr device %s", main_device);
+		return -1;
+	}
+	if (!strcmp(name, port_A)) {
+		hsr_port = PORT_1;
+		port_ch = 'A';
+	} else if (!strcmp(name, port_B)) {
+		hsr_port = PORT_2;
+		port_ch = 'B';
+	} else {
+		pr_err("raw: %s device %s has no slae %s", type_str,
+		       main_device, name);
+		return -1;
+	}
+
+	pr_notice("raw: %s interface %s/%s, port %c", type_str, main_device,
+		  name, port_ch);
+	if (red_type == RED_HSR) {
+		*ret_device = main_device;
+		raw->hsr_port = hsr_port;
+	}
+	return 0;
+}
+
 static int raw_open(struct transport *t, struct interface *iface,
 		    struct fdarray *fda, enum timestamp_type ts_type)
 {
@@ -352,7 +546,9 @@ static int raw_open(struct transport *t, struct interface *iface,
 	unsigned char ptp_dst_mac[MAC_LEN];
 	unsigned char p2p_dst_mac[MAC_LEN];
 	int efd, gfd, socket_priority;
-	const char *name;
+	int efd_hsr = -1, gfd_hsr = -1;
+	const char *name, *main_device;
+	int hsr_filter;
 	char *str;
 
 	name = interface_label(iface);
@@ -369,18 +565,22 @@ static int raw_open(struct transport *t, struct interface *iface,
 	mac_to_addr(&raw->ptp_addr, ptp_dst_mac);
 	mac_to_addr(&raw->p2p_addr, p2p_dst_mac);
 
+	if (raw_handle_red_device(t, iface, &main_device))
+		goto no_mac;
+
 	if (sk_interface_macaddr(name, &raw->src_addr))
 		goto no_mac;
 
 	socket_priority = config_get_int(t->cfg, "global", "socket_priority");
 
+	hsr_filter = raw->hsr_port ? 1 : 0;
 	efd = open_socket(name, 1, raw->src_addr.sll.sll_addr, ptp_dst_mac,
-			  p2p_dst_mac, socket_priority);
+			  p2p_dst_mac, socket_priority, hsr_filter);
 	if (efd < 0)
 		goto no_event;
 
 	gfd = open_socket(name, 0, raw->src_addr.sll.sll_addr, p2p_dst_mac,
-			  p2p_dst_mac, socket_priority);
+			  p2p_dst_mac, socket_priority, hsr_filter);
 	if (gfd < 0)
 		goto no_general;
 
@@ -391,10 +591,57 @@ static int raw_open(struct transport *t, struct interface *iface,
 	if (sk_general_init(gfd))
 		goto no_timestamping;
 
+	if (raw->hsr_port) {
+		int on = 1;
+
+		efd_hsr = open_socket(main_device, 1, raw->src_addr.sll.sll_addr, ptp_dst_mac,
+				      p2p_dst_mac, socket_priority, -1);
+		if (efd_hsr < 0)
+			goto no_timestamping;
+
+		if (setsockopt(efd_hsr, SOL_PACKET, PACKET_IGNORE_OUTGOING, &on, sizeof(on)) < 0) {
+			pr_err("ioctl PACKET_IGNORE_OUTGOING failed: %m");
+			goto err_close_efd_hsr;
+		}
+
+		gfd_hsr = open_socket(main_device, 0, raw->src_addr.sll.sll_addr, p2p_dst_mac,
+				      p2p_dst_mac, socket_priority, -1);
+		if (gfd_hsr < 0)
+			goto err_close_efd_hsr;
+
+		if (setsockopt(gfd_hsr, SOL_PACKET, PACKET_IGNORE_OUTGOING, &on, sizeof(on)) < 0) {
+			pr_err("ioctl PACKET_IGNORE_OUTGOING failed: %m");
+			goto err_close_gfd_hsr;
+		}
+
+		if (sk_timestamping_init(efd_hsr, name, ts_type, TRANS_IEEE_802_3,
+					 interface_get_vclock(iface)))
+			goto err_close_gfd_hsr;
+
+		if (sk_general_init(gfd_hsr))
+			goto err_close_gfd_hsr;
+
+		if (setsockopt(efd, SOL_PACKET, PACKET_IGNORE_OUTGOING, &on, sizeof(on)) < 0) {
+			pr_err("ioctl PACKET_IGNORE_OUTGOING failed: %m");
+			goto err_close_efd_hsr;
+		}
+		if (setsockopt(gfd, SOL_PACKET, PACKET_IGNORE_OUTGOING, &on, sizeof(on)) < 0) {
+			pr_err("ioctl PACKET_IGNORE_OUTGOING failed: %m");
+			goto err_close_efd_hsr;
+		}
+
+		fda->fd[FD_EVENT_HSR] = efd_hsr;
+		fda->fd[FD_GENERAL_HSR] = gfd_hsr;
+	}
+
 	fda->fd[FD_EVENT] = efd;
 	fda->fd[FD_GENERAL] = gfd;
 	return 0;
 
+err_close_gfd_hsr:
+	close(gfd_hsr);
+err_close_efd_hsr:
+	close(efd_hsr);
 no_timestamping:
 	close(gfd);
 no_general:
@@ -412,7 +659,9 @@ static int raw_recv(struct transport *t, int fd, void *buf, int buflen,
 	struct eth_hdr *hdr;
 	int cnt, hlen;
 
-	if (raw->vlan) {
+	if (raw->hsr_port) {
+		hlen = sizeof(struct hsr_hdr);
+	} else if (raw->vlan) {
 		hlen = sizeof(struct vlan_hdr);
 	} else {
 		hlen = sizeof(struct eth_hdr);
@@ -431,7 +680,22 @@ static int raw_recv(struct transport *t, int fd, void *buf, int buflen,
 	if (has_prp_trailer(buf, cnt))
 		cnt -= PRP_TRAILER_LEN;
 
-	if (raw->vlan) {
+	if (raw->hsr_port) {
+		struct hsr_hdr *hsr_hdr = (struct hsr_hdr *) ptr;
+		struct ptp_message *m = buf;
+		unsigned int hsr_size;
+
+		hsr_size = ntohs(hsr_hdr->pathid_and_LSDU_size) & 0xfff;
+		if (hsr_size != cnt + 6) {
+			pr_notice("Dropping bad sized HSR packet (%d vs %d)",
+				  hsr_size, cnt + 6);
+			return 0;
+		}
+
+		memcpy(&m->hsr_header, hsr_hdr, sizeof(struct hsr_hdr));
+		m->hsr_header_valid = 1;
+
+	} else if (raw->vlan) {
 		if (ETH_P_1588 == ntohs(hdr->type)) {
 			pr_notice("raw: disabling VLAN mode");
 			raw->vlan = 0;
@@ -450,9 +714,9 @@ static int raw_send(struct transport *t, struct fdarray *fda,
 		    struct address *addr, struct hw_timestamp *hwts)
 {
 	struct raw *raw = container_of(t, struct raw, t);
+	struct ptp_message *m = buf;
 	ssize_t cnt;
 	unsigned char pkt[1600], *ptr = buf;
-	struct eth_hdr *hdr;
 	int fd = -1;
 
 	switch (event) {
@@ -467,21 +731,90 @@ static int raw_send(struct transport *t, struct fdarray *fda,
 		break;
 	}
 
-	ptr -= sizeof(*hdr);
-	len += sizeof(*hdr);
+	if (raw->hsr_port) {
+		struct hsr_meta_header *hdr;
 
-	if (!addr)
-		addr = peer ? &raw->p2p_addr : &raw->ptp_addr;
+		ptr -= sizeof(struct hsr_inline_header);
+		len += sizeof(struct hsr_inline_header);
+		if (m->hsr_header_valid) {
+			ptr -= sizeof(struct hsr_hdr);
+			len += sizeof(struct hsr_hdr);
+		} else {
+			ptr -= sizeof(struct eth_hdr);
+			len += sizeof(struct eth_hdr);
+		}
 
-	hdr = (struct eth_hdr *) ptr;
-	addr_to_mac(&hdr->dst, addr);
-	addr_to_mac(&hdr->src, &raw->src_addr);
+		hdr = (struct hsr_meta_header *)ptr;
+		memset(&hdr->hsr_opt, 0, sizeof(hdr->hsr_opt));
+		hdr->hsr_opt.magic = ntohl(HSR_INLINE_HDR);
+		hdr->hsr_opt.eth_type = htons(ETH_P_1588);
+		hdr->hsr_opt.tx_port = raw->hsr_port;
 
-	hdr->type = htons(ETH_P_1588);
+		if (m->hsr_header_valid) {
+			unsigned int hsr_size;
+			hdr->hsr_opt.hsr_hdr = 1;
+			memcpy(&hdr->hsr_hdr, &m->hsr_header, sizeof(struct hsr_hdr));
 
-	cnt = send(fd, ptr, len, 0);
-	if (cnt < 1) {
-		return -errno;
+			/*
+			 * If the old HSR size is different than the "new" packet
+			 */
+			hsr_size = ntohs(hdr->hsr_hdr.pathid_and_LSDU_size) & 0x0fff;
+			if (hsr_size + sizeof(struct eth_hdr) != len - sizeof(struct hsr_inline_header)) {
+
+				/*
+				 * On HSR, the packet must not be smaller than 66 bytes and
+				 * smaller packets are padded to that size. If the recorded
+				 * size is the minimum size and the packet is smaller than
+				 * that than pad it.
+				 */
+				if (hsr_size + sizeof(struct eth_hdr) == 66 &&
+				    len - sizeof(struct hsr_inline_header) < 66)
+					len = hsr_size + sizeof(struct hsr_inline_header) + sizeof(struct eth_hdr);
+			}
+		} else {
+			hdr->hsr_opt.hsr_hdr = 0;
+			if (!addr)
+				addr = peer ? &raw->p2p_addr : &raw->ptp_addr;
+
+			addr_to_mac(&hdr->eth_hdr.dst, addr);
+			addr_to_mac(&hdr->eth_hdr.src, &raw->src_addr);
+			hdr->eth_hdr.type = htons(ETH_P_1588);
+		}
+		switch (event) {
+		case TRANS_GENERAL:
+			fd = fda->fd[FD_GENERAL_HSR];
+			break;
+		case TRANS_EVENT:
+		case TRANS_ONESTEP:
+		case TRANS_P2P1STEP:
+		case TRANS_DEFER_EVENT:
+			fd = fda->fd[FD_EVENT_HSR];
+			break;
+		}
+
+		cnt = send(fd, ptr, len, 0);
+		if (cnt < 1) {
+			return -errno;
+		}
+	} else {
+		struct eth_hdr *hdr;
+
+		ptr -= sizeof(*hdr);
+		len += sizeof(*hdr);
+
+		if (!addr)
+			addr = peer ? &raw->p2p_addr : &raw->ptp_addr;
+
+		hdr = (struct eth_hdr *) ptr;
+		addr_to_mac(&hdr->dst, addr);
+		addr_to_mac(&hdr->src, &raw->src_addr);
+
+		hdr->type = htons(ETH_P_1588);
+
+		cnt = send(fd, ptr, len, 0);
+		if (cnt < 1) {
+			return -errno;
+		}
 	}
 	/*
 	 * Get the time stamp right away.

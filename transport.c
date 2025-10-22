@@ -72,8 +72,14 @@ int transport_txts(struct fdarray *fda,
 	int cnt, len = ntohs(msg->header.messageLength);
 	struct hw_timestamp *hwts = &msg->hwts;
 	unsigned char pkt[1600];
+	int fd;
 
-	cnt = sk_receive(fda->fd[FD_EVENT], pkt, len, NULL, hwts, MSG_ERRQUEUE);
+	if (fda->fd[FD_EVENT_HSR] >= 0)
+		fd = fda->fd[FD_EVENT_HSR];
+	else
+		fd = fda->fd[FD_EVENT];
+
+	cnt = sk_receive(fd, pkt, len, NULL, hwts, MSG_ERRQUEUE);
 	return cnt > 0 ? 0 : cnt;
 }
 
