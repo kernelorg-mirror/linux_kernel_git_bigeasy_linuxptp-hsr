@@ -2091,6 +2091,22 @@ static int clock_synchronize_locked(struct clock *c, double adj)
 	return 0;
 }
 
+static char *get_port_states(struct clock *c)
+{
+       static char buffer[128];
+       struct port *piter;
+       int len = 0;
+
+       LIST_FOREACH(piter, &c->ports, list) {
+               enum port_state ps = port_state(piter);
+
+               len += snprintf(buffer + len, sizeof(buffer) - len,
+                               " %d-%s",
+                               port_number(piter), ps_str[ps]);
+       }
+       return buffer;
+}
+
 enum servo_state clock_synchronize(struct clock *c, tmv_t ingress, tmv_t origin)
 {
 	enum servo_state state = SERVO_UNLOCKED;
@@ -2178,9 +2194,10 @@ enum servo_state clock_synchronize(struct clock *c, tmv_t ingress, tmv_t origin)
 		clock_stats_update(&c->stats, tmv_dbl(c->master_offset), adj);
 	} else {
 		pr_info("master offset %10" PRId64 " s%d freq %+7.0f "
-			"path delay %9" PRId64,
+			"path delay %9" PRId64 " %s",
 			tmv_to_nanoseconds(c->master_offset), state, adj,
-			tmv_to_nanoseconds(c->path_delay));
+			tmv_to_nanoseconds(c->path_delay),
+			get_port_states(c));
 	}
 
 	clock_notify_event(c, NOTIFY_TIME_SYNC);
