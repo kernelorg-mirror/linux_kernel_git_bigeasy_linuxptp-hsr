@@ -472,6 +472,13 @@ static int reconfigure_domain(struct domain *domain)
 			src_cnt++;
 			break;
 		case PS_SLAVE:
+			if (src) {
+				if (c->phc_index == src->phc_index) {
+					pr_info("Skipping %s, uses same clock as %s",
+						c->device, src->device);
+					continue;
+				}
+			}
 			src = c;
 			src_cnt++;
 			break;
